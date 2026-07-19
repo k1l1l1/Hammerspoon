@@ -6,6 +6,9 @@ isDragLocked = false
 ignoreNextUp = false
 releaseNextUp = false
 dragFeatureEnabled = true
+selectionClipboardCopyDragLockActive = false
+selectionClipboardCopyDragLockUsed = false
+selectionClipboardCopyDragLockTimer = nil
 keyBuffer = ""
 dragAlertStyle = {
     textSize = 16,
@@ -33,6 +36,9 @@ parsecLogMaxBytes = 128 * 1024
 parsecFpsFreshnessSeconds = 15
 parsecConnectedFreshnessSeconds = 60
 copyKeyCode = hs.keycodes.map.c
+selectedAreaClipboardCopyKeyCode = hs.keycodes.map["4"]
+escapeKeyCode = hs.keycodes.map.escape
+selectionClipboardCopyDragLockTimeout = 30
 
 function clearStatusAlert()
     if dragAlertTimer then
@@ -176,18 +182,76 @@ function resetDragLockState()
     end
 end
 
-function setDragFeatureEnabled(enabled)
-    if dragFeatureEnabled == enabled then return end
+function mouseWatcherShouldRun()
+    return dragFeatureEnabled or selectionClipboardCopyDragLockActive
+end
 
-    dragFeatureEnabled = enabled
+function syncMouseWatcherState()
+    if not mouseWatcher then return end
 
-    if enabled then
+    if mouseWatcherShouldRun() then
         mouseWatcher:start()
         return
     end
 
-    resetDragLockState()
     mouseWatcher:stop()
+end
+
+function setDragFeatureEnabled(enabled)
+    if dragFeatureEnabled == enabled then
+        syncMouseWatcherState()
+        return
+    end
+
+    dragFeatureEnabled = enabled
+
+    if not enabled and not selectionClipboardCopyDragLockActive then
+        resetDragLockState()
+    end
+
+    syncMouseWatcherState()
+end
+
+function stopSelectionClipboardCopyDragLockTimer()
+    if selectionClipboardCopyDragLockTimer then
+        selectionClipboardCopyDragLockTimer:stop()
+        selectionClipboardCopyDragLockTimer = nil
+    end
+end
+
+function finishSelectionClipboardCopyDragLock()
+    if not selectionClipboardCopyDragLockActive then return end
+
+    stopSelectionClipboardCopyDragLockTimer()
+    selectionClipboardCopyDragLockActive = false
+    selectionClipboardCopyDragLockUsed = false
+
+    if not dragFeatureEnabled then
+        resetDragLockState()
+    end
+
+    syncMouseWatcherState()
+end
+
+function beginSelectionClipboardCopyDragLock()
+    selectionClipboardCopyDragLockActive = true
+    selectionClipboardCopyDragLockUsed = false
+
+    stopSelectionClipboardCopyDragLockTimer()
+    selectionClipboardCopyDragLockTimer = hs.timer.doAfter(selectionClipboardCopyDragLockTimeout, function()
+        finishSelectionClipboardCopyDragLock()
+    end)
+
+    syncMouseWatcherState()
+end
+
+function isSelectedAreaClipboardCopyShortcut(event, flags, isAutoRepeat)
+    return not isAutoRepeat
+        and event:getKeyCode() == selectedAreaClipboardCopyKeyCode
+        and flags.cmd
+        and flags.ctrl
+        and flags.shift
+        and not flags.alt
 end
 
 function getFrontChromeURL()
@@ -338,6 +402,13 @@ textWatcher = hs.eventtap.new({hs.eventtap.event.types.keyDown}, function(event)
     local flags = event:getFlags()
     local isAutoRepeat = event:getProperty(hs.eventtap.event.properties.keyboardEventAutorepeat) == 1
 
+    if isSelectedAreaClipboardCopyShortcut(event, flags, isAutoRepeat) then
+        beginSelectionClipboardCopyDragLock()
+    elseif selectionClipboardCopyDragLockActive
+        and event:getKeyCode() == escapeKeyCode then
+        finishSelectionClipboardCopyDragLock()
+    end
+
     if event:getKeyCode() == copyKeyCode
         and flags.cmd
         and not (flags.ctrl or flags.alt or flags.fn or flags.shift)
@@ -428,6 +499,20 @@ mouseWatcher = hs.eventtap.new({
             showStatusAlert("드래그 해제")
             return true -- 이번 하드웨어 클릭은 무시
         else
+            if selectionClipboardCopyDragLockActive
+                and not selectionClipboardCopyDragLockUsed then
+                if dragTimer then
+                    dragTimer:stop()
+                    dragTimer = nil
+                end
+
+                isDragLocked = true
+                ignoreNextUp = true
+                selectionClipboardCopyDragLockUsed = true
+                showStatusAlert("캡처 드래그 고정")
+                return false
+            end
+
             -- 일반 클릭 -> 0.5초 타이머 시작
             dragTimer = hs.timer.doAfter(0.25, function()
                 isDragLocked = true
@@ -453,6 +538,9 @@ mouseWatcher = hs.eventtap.new({
         if releaseNextUp then
             -- 해제 클릭의 물리적 뗌 -> 무시
             releaseNextUp = false
+            if selectionClipboardCopyDragLockActive then
+                finishSelectionClipboardCopyDragLock()
+            end
             return true
         end
         
