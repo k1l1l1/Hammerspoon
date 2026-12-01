@@ -1,0 +1,211 @@
+local M = {}
+
+local eventName = "spacedrag-control"
+local expectedToken = "spacedrag-local-v1"
+local leaseSeconds = 4
+local defaultTriggerKeyCode = 49
+local enabled = false
+local dragging = false
+local triggerKeyCode = defaultTriggerKeyCode
+local triggerKeyIsDown = false
+local leaseTimer = nil
+local spaceDragWatcher = nil
+local baseMouseWatcherShouldRun = mouseWatcherShouldRun
+local log = hs.logger.new("SpaceDragBridge", "info")
+
+local eventTypes = hs.eventtap.event.types
+
+local function stopLeaseTimer()
+    if not leaseTimer then return end
+    leaseTimer:stop()
+    leaseTimer = nil
+end
+
+local function syncOriginalWatcher()
+    if type(syncMouseWatcherState) == "function" then
+        syncMouseWatcherState()
+    end
+end
+
+local function postMouseEvent(eventType)
+    local position = hs.mouse.absolutePosition()
+    hs.eventtap.event.newMouseEvent(eventType, position):post()
+end
+
+local function releaseDrag(reason)
+    if not dragging then return end
+    postMouseEvent(eventTypes.leftMouseUp)
+    dragging = false
+    log.i("Drag released: " .. (reason or "requested"))
+end
+
+local function beginDrag()
+    if dragging then return end
+    postMouseEvent(eventTypes.leftMouseDown)
+    dragging = true
+    log.i("Drag started")
+end
+
+local function toggleDrag()
+    if dragging then
+        releaseDrag("trigger key")
+    else
+        beginDrag()
+    end
+end
+
+local function handleSpaceDragEvent(event)
+    if not enabled then return false end
+
+    local eventType = event:getType()
+
+    if eventType == eventTypes.mouseMoved then
+        if dragging then
+            event:setType(eventTypes.leftMouseDragged)
+        end
+        return false
+    end
+
+    if event:getKeyCode() ~= triggerKeyCode then
+        return false
+    end
+
+    if eventType == eventTypes.keyDown then
+        if not triggerKeyIsDown then
+            triggerKeyIsDown = true
+            toggleDrag()
+        end
+        return true
+    end
+
+    if eventType == eventTypes.keyUp then
+        triggerKeyIsDown = false
+        return true
+    end
+
+    return false
+end
+
+local function ensureSpaceDragWatcher()
+    if not spaceDragWatcher then
+        spaceDragWatcher = hs.eventtap.new({
+            eventTypes.keyDown,
+            eventTypes.keyUp,
+            eventTypes.mouseMoved
+        }, handleSpaceDragEvent)
+    end
+
+    if not spaceDragWatcher:isEnabled() then
+        spaceDragWatcher:start()
+    end
+end
+
+local function stopSpaceDragWatcher()
+    if spaceDragWatcher and spaceDragWatcher:isEnabled() then
+        spaceDragWatcher:stop()
+    end
+end
+
+local function disable(reason)
+    stopLeaseTimer()
+    releaseDrag(reason)
+    triggerKeyIsDown = false
+
+    local changed = enabled
+    enabled = false
+    stopSpaceDragWatcher()
+    syncOriginalWatcher()
+
+    if changed then
+        log.i("SpaceDrag disabled; original drag watcher restored: "
+            .. (reason or "requested"))
+    end
+end
+
+local function renewLease()
+    stopLeaseTimer()
+    leaseTimer = hs.timer.doAfter(leaseSeconds, function()
+        leaseTimer = nil
+        if not enabled then return end
+        disable("heartbeat expired")
+        log.w("SpaceDrag heartbeat expired; safe state restored")
+    end)
+end
+
+local function validatedKeyCode(value)
+    local number = tonumber(value)
+    if not number or number < 0 or number > 255 then
+        return nil
+    end
+    return math.floor(number)
+end
+
+local function enable(params)
+    local requestedKeyCode = validatedKeyCode(params and params.keycode)
+        or triggerKeyCode
+
+    if requestedKeyCode ~= triggerKeyCode then
+        releaseDrag("trigger key changed")
+        triggerKeyIsDown = false
+        triggerKeyCode = requestedKeyCode
+        log.i("Trigger key updated: " .. tostring(triggerKeyCode))
+    end
+
+    local changed = not enabled
+    enabled = true
+
+    if changed and type(resetDragLockState) == "function" then
+        resetDragLockState()
+    end
+
+    syncOriginalWatcher()
+    ensureSpaceDragWatcher()
+    renewLease()
+
+    if changed then
+        log.i("SpaceDrag enabled; trigger key code: " .. tostring(triggerKeyCode))
+    end
+end
+
+function mouseWatcherShouldRun()
+    return not enabled and baseMouseWatcherShouldRun()
+end
+
+hs.urlevent.bind(eventName, function(_, params)
+    if not params or params.token ~= expectedToken then
+        log.w("Ignored SpaceDrag request with an invalid token")
+        return
+    end
+
+    if params.state == "on" then
+        enable(params)
+    elseif params.state == "off" then
+        disable("SpaceDrag app requested OFF")
+    elseif params.state == "status" then
+        log.i(string.format(
+            "Status enabled=%s dragging=%s keycode=%d originalWatcher=%s",
+            tostring(enabled),
+            tostring(dragging),
+            triggerKeyCode,
+            tostring(mouseWatcher and mouseWatcher:isEnabled() or false)
+        ))
+    end
+end)
+
+function M.status()
+    return {
+        enabled = enabled,
+        dragging = dragging,
+        triggerKeyCode = triggerKeyCode,
+        originalWatcherEnabled = mouseWatcher and mouseWatcher:isEnabled() or false,
+        spaceDragWatcherEnabled = spaceDragWatcher
+            and spaceDragWatcher:isEnabled() or false,
+        leaseSeconds = leaseSeconds
+    }
+end
+
+function M.disable()
+    disable("manual restore")
+end
+
+return M

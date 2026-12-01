@@ -548,6 +548,10 @@ mouseWatcher = hs.eventtap.new({
     end
 end):start()
 
+-- SpaceDrag는 활성화된 동안 위 드래그 watcher만 lease 방식으로 일시 중지합니다.
+-- 다른 Hammerspoon watcher와 자동화는 계속 동작합니다.
+spaceDragBridge = require("spacedrag_bridge")
+
 remoteDesktopWatcher = hs.timer.doEvery(1, refreshRemoteDesktopState)
 refreshRemoteDesktopState()
 

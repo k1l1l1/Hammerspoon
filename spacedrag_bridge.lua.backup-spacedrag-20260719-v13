@@ -1,0 +1,95 @@
+local M = {}
+
+local eventName = "spacedrag-control"
+local expectedToken = "spacedrag-local-v1"
+local leaseSeconds = 4
+local suppressed = false
+local leaseTimer = nil
+local baseMouseWatcherShouldRun = mouseWatcherShouldRun
+local log = hs.logger.new("SpaceDragBridge", "info")
+
+local function stopLeaseTimer()
+    if not leaseTimer then return end
+    leaseTimer:stop()
+    leaseTimer = nil
+end
+
+local function syncWatcher()
+    if type(syncMouseWatcherState) == "function" then
+        syncMouseWatcherState()
+    end
+end
+
+local function restore(reason)
+    stopLeaseTimer()
+    local changed = suppressed
+    suppressed = false
+    syncWatcher()
+
+    if changed then
+        log.i("Hammerspoon drag watcher restored: " .. (reason or "requested"))
+    end
+end
+
+local function renewLease()
+    stopLeaseTimer()
+    leaseTimer = hs.timer.doAfter(leaseSeconds, function()
+        leaseTimer = nil
+        if not suppressed then return end
+
+        suppressed = false
+        syncWatcher()
+        log.w("SpaceDrag heartbeat expired; drag watcher restored")
+    end)
+end
+
+local function suppress()
+    local changed = not suppressed
+    suppressed = true
+
+    if changed and type(resetDragLockState) == "function" then
+        resetDragLockState()
+    end
+
+    syncWatcher()
+    renewLease()
+
+    if changed then
+        log.i("Hammerspoon drag watcher suppressed by SpaceDrag")
+    end
+end
+
+function mouseWatcherShouldRun()
+    return not suppressed and baseMouseWatcherShouldRun()
+end
+
+hs.urlevent.bind(eventName, function(_, params)
+    if not params or params.token ~= expectedToken then
+        log.w("Ignored SpaceDrag bridge request with an invalid token")
+        return
+    end
+
+    if params.state == "on" then
+        suppress()
+    elseif params.state == "off" then
+        restore("SpaceDrag disabled")
+    end
+end)
+
+function M.isSuppressed()
+    return suppressed
+end
+
+function M.status()
+    return {
+        suppressed = suppressed,
+        watcherEnabled = mouseWatcher and mouseWatcher:isEnabled() or false,
+        leaseSeconds = leaseSeconds
+    }
+end
+
+function M.restore()
+    restore("manual restore")
+end
+
+return M
