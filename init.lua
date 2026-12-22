@@ -55,7 +55,7 @@ function clearStatusAlert()
     dragAlertDrawings = nil
 end
 
-function showStatusAlert(message)
+function showStatusAlert(message, duration)
     clearStatusAlert()
 
     local screen = hs.screen.mainScreen()
@@ -104,7 +104,7 @@ function showStatusAlert(message)
     background:show()
     text:show()
 
-    dragAlertTimer = hs.timer.doAfter(dragAlertStyle.duration or 0.2, function()
+    dragAlertTimer = hs.timer.doAfter(duration or dragAlertStyle.duration or 0.2, function()
         clearStatusAlert()
     end)
 end
@@ -557,3 +557,19 @@ refreshRemoteDesktopState()
 
 -- Finder Cmd+V clipboard-image paste
 require("finder_paste")
+
+-- 저메모리 메뉴 막대 뽀모도로 타이머
+pomodoro = require("pomodoro")
+-- ⌃⌥⌘P: 뽀모도로 ON/OFF (OFF면 메뉴 막대 아이콘·타이머 모두 해제, 상태는 리로드 후에도 유지)
+pomodoroToggleHotkey = hs.hotkey.bind({ "ctrl", "alt", "cmd" }, "P", function()
+    pomodoro.toggle()
+end)
+
+-- 자세 교정 거북이 (Spoons/PostureTurtle.spoon)
+postureTurtle = hs.loadSpoon("PostureTurtle")
+if postureTurtle then
+    postureTurtle:start()
+end
+
+-- 24시간 시간 기록 스톱워치 (⌃⌥⌘T: 제목 바꾸기, ⌃⌥⌘Esc: 답하지 않고 확인 창 닫기)
+timelog = require("timelog")
