@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>local.hammerspoon.calendarhelper</string>
+    <key>CFBundleName</key><string>CalendarHelper</string>
+    <key>CFBundleDisplayName</key><string>상단바 일정 (Hammerspoon)</string>
+    <key>CFBundleExecutable</key><string>CalendarHelper</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>1.0</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSUIElement</key><true/>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>상단바에 다음 일정을 표시하기 위해 캘린더를 읽습니다. 일정을 바꾸지 않습니다.</string>
+</dict>
+</plist>

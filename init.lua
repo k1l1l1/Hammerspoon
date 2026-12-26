@@ -572,4 +572,11 @@ if postureTurtle then
 end
 
 -- 24시간 시간 기록 스톱워치 (⌃⌥⌘T: 제목 바꾸기, ⌃⌥⌘Esc: 답하지 않고 확인 창 닫기)
-timelog = require("timelog")
+-- 숨김: 다시 쓰려면 아래 줄의 주석(--)만 지우면 됨
+-- timelog = require("timelog")
+
+-- 등록한 웹사이트·프로그램·파일 창을 주기마다 띄우는 알리미
+windowRemind = require("window_remind")
+
+-- 메뉴 막대 다음 일정 (맥 캘린더, calendar_helper/CalendarHelper.app이 읽어 옴)
+nextEvent = require("next_event")

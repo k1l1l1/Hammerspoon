@@ -34,6 +34,10 @@ local CSV_HEADER = "날짜,시작,종료,경과,제목,상태,초,누적"
 local CSV_HEADER_START = "날짜,시작,종료,"      -- 예전 형식의 머리글도 알아봄
 local BOM = "\239\187\191"
 local HOTKEY_MODS = { "ctrl", "alt", "cmd" }
+local INTERVAL_PRESETS = { 15, 30, 60 }
+local INTERVAL_MAX = 24 * 60                    -- 직접 입력할 수 있는 최대 확인 주기(분)
+-- 확인 시점의 기준(자정). 여기서부터 주기만큼씩 떨어진 시각에만 물어봄 (15분이면 매시 00·15·30·45분)
+local GRID_BASE = os.time({ year = 2026, month = 1, day = 1, hour = 0, min = 0, sec = 0 })
 
 --------------------------------------------------------------------------------
 -- 내부 상태
@@ -411,6 +415,21 @@ local function closeCurrent(t, confirmed)
     else
         recordUnconfirmed(t)
     end
+end
+
+-- 가장 최근에 지나간 확인 시점. 제목을 바꾸거나 답한 시각과 무관하게 고정됨
+local function lastCheckpoint(t)
+    local step = intervalMinutes * 60
+    return t - (t - GRID_BASE) % step
+end
+
+local function checkDue(t)
+    return live.forceCheck or lastCheckpoint(t) > math.max(live.confirmedAt, live.gridFrom or 0)
+end
+
+local function nextCheckAt(t)
+    local at = checkDue(t) and t or lastCheckpoint(t) + intervalMinutes * 60
+    return math.max(at, live.snoozeUntil or 0)
 end
 
 local function clearPromptState()
@@ -904,7 +923,7 @@ local function evaluatePrompt(t)
     local wanted
     if live.questions and #live.questions > 0 then
         wanted = "question"
-    elseif live.forceCheck or t - live.confirmedAt >= intervalMinutes * 60 then
+    elseif checkDue(t) then
         wanted = "check"
     end
     if live.snoozeUntil and t < live.snoozeUntil then return end
@@ -943,6 +962,7 @@ local function tick()
         live.start = math.min(live.start, t)
         live.confirmedAt = math.min(live.confirmedAt, t)
         live.lastActive = math.min(live.lastActive, t)
+        live.gridFrom = live.gridFrom and math.min(live.gridFrom, t)
         gap = 0
     end
 
@@ -994,8 +1014,36 @@ end
 -- 메뉴
 --------------------------------------------------------------------------------
 local function setInterval(m)
+    local t = now()
+    -- 주기를 바꾼 직후 이미 지나간 시점 때문에 바로 묻지 않고, 다음 시점부터 물어봄
+    if not checkDue(t) then live.gridFrom = t end
     intervalMinutes = m
     hs.settings.set(KEY_INTERVAL, m)
+    saveLive()
+end
+
+-- "25" 또는 "25분" → 25 (1분~24시간의 정수만)
+local function parseInterval(text)
+    local s = tostring(text or ""):gsub("분%s*$", "")
+    local m = math.tointeger(tonumber(s:match("^%s*(%d+)%s*$")))
+    if m and m >= 1 and m <= INTERVAL_MAX then return m end
+    return nil
+end
+
+local function askInterval()
+    local value, message = tostring(intervalMinutes), "몇 분마다 확인할까요? 1~" .. INTERVAL_MAX .. " 사이의 숫자를 입력하세요."
+    while true do
+        hs.focus()
+        local button, text = hs.dialog.textPrompt("확인 주기", message, value, "저장", "취소")
+        if button ~= "저장" then return end
+        local m = parseInterval(text)
+        if m then
+            setInterval(m)
+            toast(string.format("확인 주기 %d분 · 다음 확인 %s", m, hhmm(nextCheckAt(now()))))
+            return
+        end
+        value, message = text, "1~" .. INTERVAL_MAX .. " 사이의 숫자(분)만 입력하세요. 예: 25"
+    end
 end
 
 local function parseSleepText(text)
@@ -1094,7 +1142,7 @@ local function buildMenu()
     elseif inMeeting(t) then
         status = "🎙 마이크·카메라 사용 중: 확인 보류"
     else
-        status = "다음 확인 " .. hhmm(math.max(t, live.snoozeUntil or 0, live.confirmedAt + intervalMinutes * 60))
+        status = "다음 확인 " .. hhmm(nextCheckAt(t))
     end
 
     local menu = {
@@ -1124,11 +1172,17 @@ local function buildMenu()
     end }
     menu[#menu + 1] = { title = "-" }
 
-    local intervals = {}
-    for _, m in ipairs({ 15, 30, 60 }) do
+    local intervals, custom = {}, true
+    for _, m in ipairs(INTERVAL_PRESETS) do
+        if intervalMinutes == m then custom = false end
         intervals[#intervals + 1] = { title = m .. "분", checked = intervalMinutes == m, fn = function() setInterval(m) end }
     end
-    menu[#menu + 1] = { title = "확인 주기", menu = intervals }
+    intervals[#intervals + 1] = { title = "-" }
+    intervals[#intervals + 1] = {
+        title = custom and string.format("직접 입력… (지금 %d분)", intervalMinutes) or "직접 입력…",
+        checked = custom, fn = function() hs.timer.doAfter(0, askInterval) end,
+    }
+    menu[#menu + 1] = { title = string.format("확인 주기 (%d분)", intervalMinutes), menu = intervals }
     menu[#menu + 1] = { title = "🌙 수면 방해금지 " .. sleepText(), checked = sleepWindow.enabled, fn = function()
         sleepWindow.enabled = not sleepWindow.enabled
         saveSleep()
@@ -1147,7 +1201,7 @@ end
 local function loadSettings()
     recents = hs.settings.get(KEY_RECENTS)
     if type(recents) ~= "table" then recents = { "휴식", "식사" } end
-    intervalMinutes = tonumber(hs.settings.get(KEY_INTERVAL)) or 15
+    intervalMinutes = parseInterval(string.format("%.0f", tonumber(hs.settings.get(KEY_INTERVAL)) or 15)) or 15
     soundEnabled = hs.settings.get(KEY_SOUND) ~= false
     local s = hs.settings.get(KEY_SLEEP)
     if type(s) == "table" and tonumber(s.from) and tonumber(s.to) then
@@ -1196,6 +1250,9 @@ end
 M._splitAway = splitAway
 M._inSleepWindow = inSleepWindow
 M._parseSleepText = parseSleepText
+M._parseInterval = parseInterval
+M._setInterval = setInterval
+M._nextCheckAt = nextCheckAt
 M._setSleep = function(enabled, from, to) sleepWindow = { enabled = enabled, from = from, to = to } end
 M._readDay = readDay
 M._menu = buildMenu
